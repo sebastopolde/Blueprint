@@ -1,0 +1,174 @@
+blueprint:
+  name: Bulu Light Auto Manual Mode
+  description: Gestion auto/manuelle d'une lumière avec présence, lux, soleil et timeout.
+  domain: automation
+
+  input:
+    bulu_light:
+      name: Lumière
+      selector:
+        entity:
+          domain: light
+
+    presence_sensor:
+      name: Capteur de présence
+      selector:
+        entity:
+          domain: binary_sensor
+
+    lux_sensor:
+      name: Capteur de luminosité
+      selector:
+        entity:
+          domain: sensor
+
+    lux_threshold:
+      name: Seuil de luminosité
+      default: 40
+      selector:
+        number:
+          min: 0
+          max: 500
+          unit_of_measurement: lx
+          mode: slider
+
+    bulu_mode:
+      name: Bulu mode
+      description: input_select avec les options auto et manual
+      selector:
+        entity:
+          domain: input_select
+
+    bulu_mode_flag:
+      name: Bulu mode flag
+      description: input_boolean indiquant une action venant de l'automatisation
+      selector:
+        entity:
+          domain: input_boolean
+
+    bulu_mode_timeout:
+      name: Bulu mode timeout
+      description: timer de retour automatique au mode auto
+      selector:
+        entity:
+          domain: timer
+
+    absence_delay:
+      name: Délai avant extinction auto
+      default:
+        minutes: 5
+      selector:
+        duration:
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input presence_sensor
+    to: "on"
+    id: presence_on
+
+  - platform: state
+    entity_id: !input presence_sensor
+    to: "off"
+    for: !input absence_delay
+    id: presence_off
+
+  - platform: state
+    entity_id: !input bulu_light
+    id: light_changed
+
+  - platform: event
+    event_type: timer.finished
+    event_data:
+      entity_id: !input bulu_mode_timeout
+    id: timeout_finished
+
+  - platform: sun
+    event: sunrise
+    id: sunrise
+
+condition: []
+
+action:
+  - variables:
+      light_entity: !input bulu_light
+      presence_entity: !input presence_sensor
+      lux_entity: !input lux_sensor
+      mode_entity: !input bulu_mode
+      flag_entity: !input bulu_mode_flag
+      timer_entity: !input bulu_mode_timeout
+      lux_limit: !input lux_threshold
+
+  - choose:
+
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: !input bulu_mode
+            state: auto
+          - condition: numeric_state
+            entity_id: !input lux_sensor
+            below: !input lux_threshold
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input bulu_mode_flag
+          - action: light.turn_on
+            target:
+              entity_id: !input bulu_light
+          - delay:
+              seconds: 1
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input bulu_mode_flag
+
+      - conditions:
+          - condition: trigger
+            id: presence_off
+          - condition: state
+            entity_id: !input bulu_mode
+            state: auto
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input bulu_mode_flag
+          - action: light.turn_off
+            target:
+              entity_id: !input bulu_light
+          - delay:
+              seconds: 1
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input bulu_mode_flag
+
+      - conditions:
+          - condition: trigger
+            id: light_changed
+          - condition: state
+            entity_id: !input bulu_mode_flag
+            state: "off"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input bulu_mode
+            data:
+              option: manual
+          - action: timer.start
+            target:
+              entity_id: !input bulu_mode_timeout
+
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: timeout_finished
+              - condition: trigger
+                id: sunrise
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: !input bulu_mode
+            data:
+              option: auto
